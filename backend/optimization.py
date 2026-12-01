@@ -1,6 +1,8 @@
 import math
-import requests
 import os
+from functools import lru_cache
+
+import requests
 import osmnx as ox
 import networkx as nx
 from fastapi import HTTPException
@@ -17,6 +19,7 @@ def get_osm_graph():
         G_OSM = ox.add_edge_travel_times(G_OSM)
     return G_OSM
 
+@lru_cache(maxsize=1024)
 def obtener_barrio_nominatim(lat, lon):
     try:
         url = f"https://nominatim.openstreetmap.org/reverse?lat={lat}&lon={lon}&format=json"
@@ -27,11 +30,9 @@ def obtener_barrio_nominatim(lat, lon):
             address = data.get('address', {})
             barrio = address.get('neighbourhood') or address.get('suburb') or address.get('city_district') or "Desconocido"
             return barrio
-    except:
+    except (requests.RequestException, ValueError):
         pass
     return "Desconocido"
-
-from models import Vehiculo, Pedido, RutaVehiculo, OptimizacionResponse, ConfiguracionRuta
 
 def optimizar_rutas(vehiculos: list[Vehiculo], pedidos: list[Pedido], config: ConfiguracionRuta) -> OptimizacionResponse:
     ors_api_key = os.environ.get("ORS_API_KEY")
@@ -157,7 +158,7 @@ def optimizar_rutas(vehiculos: list[Vehiculo], pedidos: list[Pedido], config: Co
                     dist_ruta += nx.shortest_path_length(G, nodes[i], nodes[i+1], weight="length") / 1000.0 # km
                     try:
                         tiempo_ruta += nx.shortest_path_length(G, nodes[i], nodes[i+1], weight="travel_time") / 60.0 # min
-                    except:
+                    except (KeyError, nx.NetworkXException):
                         dist = nx.shortest_path_length(G, nodes[i], nodes[i+1], weight="length") / 1000.0
                         tiempo_ruta += (dist / 40.0) * 60.0
                 except nx.NetworkXNoPath:

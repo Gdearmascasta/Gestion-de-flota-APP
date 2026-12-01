@@ -1,0 +1,111 @@
+import sys
+from pathlib import Path
+
+import networkx as nx
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import main  # noqa: E402
+import optimization  # noqa: E402
+
+
+def _grafo_lineal():
+    # Cuatro nodos en línea recta sobre Cartagena, 1 km entre cada par.
+    G = nx.MultiDiGraph(crs="epsg:4326")
+    coords = [(10.39, -75.48), (10.40, -75.48), (10.41, -75.48), (10.42, -75.48)]
+    for n, (lat, lon) in enumerate(coords):
+        G.add_node(n, y=lat, x=lon)
+    for a in range(len(coords) - 1):
+        for u, v in ((a, a + 1), (a + 1, a)):
+            G.add_edge(u, v, length=1000.0, travel_time=60.0)
+    return G
+
+
+@pytest.fixture
+def client(monkeypatch):
+    main.db_vehiculos.clear()
+    main.db_pedidos.clear()
+    monkeypatch.delenv("ORS_API_KEY", raising=False)
+    monkeypatch.setattr(optimization, "get_osm_graph", _grafo_lineal)
+    monkeypatch.setattr(optimization, "obtener_barrio_nominatim", lambda lat, lon: f"Barrio {lat}")
+    return TestClient(main.app)
+
+
+def _vehiculo(client, vid, capacidad, lat=10.39):
+    return client.post("/api/vehiculos", json={"id": vid, "capacidad": capacidad, "latitud": lat, "longitud": -75.48})
+
+
+def _pedido(client, pid, demanda, lat):
+    return client.post("/api/pedidos", json={"id": pid, "demanda": demanda, "latitud": lat, "longitud": -75.48})
+
+
+def test_crud_vehiculo(client):
+    assert _vehiculo(client, "V1", 10).status_code == 200
+    r = _vehiculo(client, "V1", 10)
+    assert r.status_code == 400
+    assert r.json()["detail"] == "El vehículo con ID V1 ya existe"
+    assert client.put("/api/vehiculos/V1", json={"id": "V1", "capacidad": 20, "latitud": 10.4, "longitud": -75.4}).json()["capacidad"] == 20
+    assert client.delete("/api/vehiculos/V1").json() == {"status": "ok"}
+    assert client.delete("/api/vehiculos/V1").status_code == 404
+    assert client.get("/api/vehiculos").json() == []
+
+
+def test_crud_pedido(client):
+    assert _pedido(client, "P1", 3, 10.40).status_code == 200
+    assert _pedido(client, "P1", 3, 10.40).status_code == 400
+    assert client.put("/api/pedidos/P1", json={"id": "P1", "demanda": 7, "latitud": 10.4, "longitud": -75.4}).json()["demanda"] == 7
+    assert client.put("/api/pedidos/X", json={"id": "X", "demanda": 1, "latitud": 0, "longitud": 0}).status_code == 404
+    assert [p["id"] for p in client.get("/api/pedidos").json()] == ["P1"]
+
+
+def test_optimizar_sin_datos(client):
+    r = client.post("/api/optimizar", json={})
+    assert r.status_code == 400
+    assert r.json()["detail"] == "No hay vehículos disponibles para asignar"
+    _vehiculo(client, "V1", 10)
+    r = client.post("/api/optimizar", json={})
+    assert r.json()["detail"] == "No hay pedidos para optimizar"
+
+
+def test_optimizar_asigna_por_vecino_mas_cercano(client):
+    _vehiculo(client, "V1", 10)
+    _pedido(client, "P_lejos", 4, 10.42)
+    _pedido(client, "P_cerca", 4, 10.40)
+
+    r = client.post("/api/optimizar", json={})
+
+    assert r.status_code == 200
+    data = r.json()
+    assert data["vehiculos_usados"] == 1
+    ruta = data["rutas"][0]
+    assert ruta["pedidos"] == ["P_cerca (4u)", "P_lejos (4u)"]
+    assert ruta["carga_total"] == 8
+    assert ruta["distancia"] == pytest.approx(3.0)
+    assert ruta["tiempo_ruta"] == pytest.approx(3.0)
+    assert ruta["barrios"] == ["Barrio 10.4", "Barrio 10.42"]
+    assert ruta["coordenadas"][0] == [10.39, -75.48]
+    assert ruta["coordenadas"][-1] == [10.42, -75.48]
+    assert data["distancia_total"] == pytest.approx(3.0)
+
+
+def test_optimizar_reparte_pedido_entre_vehiculos(client):
+    _vehiculo(client, "V1", 5)
+    _vehiculo(client, "V2", 5)
+    _pedido(client, "P1", 8, 10.40)
+
+    data = client.post("/api/optimizar", json={}).json()
+
+    assert [r["pedidos"] for r in data["rutas"]] == [["P1 (5u)"], ["P1 (3u)"]]
+    assert data["vehiculos_usados"] == 2
+
+
+def test_optimizar_capacidad_insuficiente(client):
+    _vehiculo(client, "V1", 2)
+    _pedido(client, "P1", 5, 10.40)
+
+    r = client.post("/api/optimizar", json={})
+
+    assert r.status_code == 400
+    assert "capacidad suficiente" in r.json()["detail"]

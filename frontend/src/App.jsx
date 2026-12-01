@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Truck, Package, Play, Activity, BarChart2, Map as MapIcon } from 'lucide-react';
 import MapComponent from './components/MapComponent';
 import { getVehiculos, getPedidos, createVehiculo, createPedido, deleteVehiculo, deletePedido, optimizarRutas } from './api';
@@ -22,10 +22,6 @@ function App() {
     penalizacion_carga: 0.15
   });
 
-  useEffect(() => {
-    fetchData();
-  }, []);
-
   const fetchData = async () => {
     try {
       const [resV, resP] = await Promise.all([getVehiculos(), getPedidos()]);
@@ -35,6 +31,15 @@ function App() {
       console.error("Error fetching data", err);
     }
   };
+
+  useEffect(() => {
+    Promise.all([getVehiculos(), getPedidos()])
+      .then(([resV, resP]) => {
+        setVehiculos(resV.data);
+        setPedidos(resP.data);
+      })
+      .catch((err) => console.error("Error fetching data", err));
+  }, []);
 
   const handleMapClick = (lat, lon) => {
     if (pickingMode === 'vehiculo') {

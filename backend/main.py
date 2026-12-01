@@ -2,7 +2,6 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from models import Vehiculo, VehiculoBase, Pedido, PedidoBase, OptimizacionResponse, ConfiguracionRuta
 from optimization import optimizar_rutas
-import uuid
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -38,7 +37,7 @@ def create_vehiculo(vehiculo: VehiculoBase):
 def update_vehiculo(vid: str, vehiculo: VehiculoBase):
     if vid not in db_vehiculos:
         raise HTTPException(status_code=404, detail="Vehículo no encontrado")
-    actualizado = Vehiculo(id=vid, **vehiculo.model_dump())
+    actualizado = Vehiculo(**{**vehiculo.model_dump(), "id": vid})
     db_vehiculos[vid] = actualizado
     return actualizado
 
@@ -66,7 +65,7 @@ def create_pedido(pedido: PedidoBase):
 def update_pedido(pid: str, pedido: PedidoBase):
     if pid not in db_pedidos:
         raise HTTPException(status_code=404, detail="Pedido no encontrado")
-    actualizado = Pedido(id=pid, **pedido.model_dump())
+    actualizado = Pedido(**{**pedido.model_dump(), "id": pid})
     db_pedidos[pid] = actualizado
     return actualizado
 
@@ -76,8 +75,6 @@ def delete_pedido(pid: str):
         del db_pedidos[pid]
         return {"status": "ok"}
     raise HTTPException(status_code=404, detail="Pedido no encontrado")
-
-from models import Vehiculo, VehiculoBase, Pedido, PedidoBase, OptimizacionResponse, ConfiguracionRuta
 
 @app.post("/api/optimizar", response_model=OptimizacionResponse)
 def optimizar(config: ConfiguracionRuta = ConfiguracionRuta()):
