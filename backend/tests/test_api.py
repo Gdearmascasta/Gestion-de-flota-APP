@@ -284,3 +284,50 @@ def test_punto_junto_a_calle_sin_salida_se_enruta_por_la_red(client, monkeypatch
 
     assert ruta["coordenadas"] == [[10.39, -75.48], [10.40, -75.48], [10.41, -75.48], [10.42, -75.48]]
     assert ruta["distancia"] == pytest.approx(3.0)
+
+
+def _grafo_cuadricula(ancho, alto, paso_m=500.0):
+    # Cuadrícula de calles de doble sentido; el nodo (x, y) está a ~550 m de sus vecinos.
+    G = nx.MultiDiGraph(crs="epsg:4326")
+    for x in range(ancho):
+        for y in range(alto):
+            G.add_node(x * 100 + y, y=10.40 + y * 0.005, x=-75.48 + x * 0.005)
+    for x in range(ancho):
+        for y in range(alto):
+            for vx, vy in ((x + 1, y), (x, y + 1)):
+                if vx < ancho and vy < alto:
+                    u, v = x * 100 + y, vx * 100 + vy
+                    G.add_edge(u, v, length=paso_m, travel_time=paso_m / 10)
+                    G.add_edge(v, u, length=paso_m, travel_time=paso_m / 10)
+    return G
+
+
+def _pedido_en(client, pid, x, y):
+    client.post("/api/pedidos", json={"id": pid, "demanda": 1, "latitud": 10.40 + y * 0.005, "longitud": -75.48 + x * 0.005})
+
+
+def test_2opt_corrige_el_orden_del_vecino_mas_cercano(client, monkeypatch):
+    # Vehículo en (1,1). Vecino más cercano: C, D, A, B = 1+1+2+5 = 9 cuadras.
+    # Con 2-opt: A, D, C, B = 2+2+1+2 = 7 cuadras (el óptimo).
+    monkeypatch.setattr(optimization, "get_osm_graph", lambda: _grafo_cuadricula(4, 3))
+    client.post("/api/vehiculos", json={"id": "V1", "capacidad": 10, "latitud": 10.405, "longitud": -75.475})
+    _pedido_en(client, "A", 0, 2)
+    _pedido_en(client, "B", 3, 0)
+    _pedido_en(client, "C", 1, 0)
+    _pedido_en(client, "D", 0, 0)
+
+    ruta = client.post("/api/optimizar", json={}).json()["rutas"][0]
+
+    assert ruta["pedidos"] == ["A (1u)", "D (1u)", "C (1u)", "B (1u)"]
+    assert ruta["distancia"] == pytest.approx(3.5)
+    assert ruta["barrios"] == ["Barrio 10.41", "Barrio 10.4"]
+
+
+def test_2opt_respeta_salida_fija_y_ruta_ya_optima():
+    puntos = {0: 0, 1: 1, 2: 2, 3: 3}
+
+    def dist(a, b):
+        return abs(puntos[a] - puntos[b])
+
+    assert optimization.mejorar_2opt([0, 1, 2, 3], dist) == [0, 1, 2, 3]
+    assert optimization.mejorar_2opt([0, 3, 2, 1], dist) == [0, 1, 2, 3]

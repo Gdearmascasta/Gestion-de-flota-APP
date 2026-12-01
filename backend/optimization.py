@@ -97,6 +97,28 @@ def tiempo_con_trafico_tomtom(coordenadas):
         return None
 
 
+def mejorar_2opt(ruta, dist):
+    """Invierte tramos de la ruta mientras acorte la distancia total; ruta[0] no se mueve.
+
+    Las distancias por calle son asimétricas (sentidos de vía), así que cada candidato
+    se evalúa completo en vez de con la fórmula de delta del 2-opt simétrico.
+    """
+    def costo(r):
+        return sum(dist(r[i], r[i + 1]) for i in range(len(r) - 1))
+
+    mejor, mejor_costo = list(ruta), costo(ruta)
+    mejorado = True
+    while mejorado:
+        mejorado = False
+        for i in range(1, len(mejor) - 1):
+            for j in range(i + 1, len(mejor)):
+                candidata = mejor[:i] + mejor[i:j + 1][::-1] + mejor[j + 1:]
+                c = costo(candidata)
+                if c < mejor_costo - 1e-6:
+                    mejor, mejor_costo, mejorado = candidata, c, True
+    return mejor
+
+
 def optimizar_rutas(vehiculos: list[Vehiculo], pedidos: list[Pedido], config: ConfiguracionRuta) -> OptimizacionResponse:
     G = get_osm_graph()
 
@@ -180,6 +202,14 @@ def optimizar_rutas(vehiculos: list[Vehiculo], pedidos: list[Pedido], config: Co
                 break
                 
         if pedidos_ruta:
+            # 2-opt sobre las paradas: la salida (el vehículo) queda fija y el final es libre
+            paradas = list(zip(ruta_puntos_indices[1:], pedidos_ruta, barrios_ruta))
+            orden = mejorar_2opt(ruta_puntos_indices, get_dist)
+            por_punto = {idx: (etiqueta, barrio) for idx, etiqueta, barrio in paradas}
+            ruta_puntos_indices = orden
+            pedidos_ruta = [por_punto[idx][0] for idx in orden[1:]]
+            barrios_ruta = [por_punto[idx][1] for idx in orden[1:]]
+
             # Generar geometría usando OSMnx
             ruta_coordenadas = []
             dist_ruta = 0.0
