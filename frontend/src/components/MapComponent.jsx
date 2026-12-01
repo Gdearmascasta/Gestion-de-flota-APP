@@ -90,7 +90,8 @@ const MapComponent = ({ vehiculos, pedidos, rutas, onMapClick }) => {
     <MapContainer center={center} zoom={13} style={{ height: '100%', width: '100%', cursor: onMapClick ? 'crosshair' : '' }}>
       <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-        url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
+        url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+        maxZoom={19}
       />
       
       {TOMTOM_KEY && <CapasTrafico />}
