@@ -36,6 +36,7 @@ def obtener_barrio_nominatim(lat, lon):
 
 TOMTOM_ROUTING_URL = "https://api.tomtom.com/routing/1/calculateRoute/{}/json"
 TOMTOM_MAX_PUNTOS = 152  # origen + destino + 150 paradas intermedias
+UMBRAL_RETRASO_TRAFICO = 0.10  # fracción del tiempo de viaje perdida por tráfico que activa la penalización
 
 
 def tiempo_con_trafico_tomtom(coordenadas):
@@ -184,8 +185,13 @@ def optimizar_rutas(vehiculos: list[Vehiculo], pedidos: list[Pedido], config: Co
             # Calcular combustible basado en modelo hiperrealista
             factor_carga = (carga_actual / v.capacidad) * config.penalizacion_carga if v.capacidad > 0 else 0.0
             
-            velocidad_promedio = dist_ruta / (tiempo_ruta / 60) if tiempo_ruta > 0 else 0.0
-            factor_trafico = config.penalizacion_trafico if velocidad_promedio < 30.0 and dist_ruta > 0 else 0.0
+            if fuente_tiempo == "tomtom":
+                hay_trafico = tiempo_ruta > 0 and retraso_trafico / tiempo_ruta >= UMBRAL_RETRASO_TRAFICO
+            else:
+                # Sin datos en vivo, una velocidad media baja es la única señal de congestión.
+                velocidad_promedio = dist_ruta / (tiempo_ruta / 60) if tiempo_ruta > 0 else 0.0
+                hay_trafico = velocidad_promedio < 30.0 and dist_ruta > 0
+            factor_trafico = config.penalizacion_trafico if hay_trafico else 0.0
             
             nodos_por_km = len(full_route) / dist_ruta if dist_ruta > 0 else 0.0
             factor_semaforos = config.penalizacion_semaforos if nodos_por_km > 15.0 else 0.0

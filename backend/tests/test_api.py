@@ -140,8 +140,13 @@ def test_asignacion_usa_distancia_por_calle(client, monkeypatch):
 class _RespuestaTomTom:
     status_code = 200
 
+    def __init__(self, viaje_s=600, retraso_s=120):
+        self.viaje_s = viaje_s
+        self.retraso_s = retraso_s
+
     def json(self):
-        return {"routes": [{"summary": {"lengthInMeters": 3100, "travelTimeInSeconds": 600, "trafficDelayInSeconds": 120}}]}
+        resumen = {"lengthInMeters": 3100, "travelTimeInSeconds": self.viaje_s, "trafficDelayInSeconds": self.retraso_s}
+        return {"routes": [{"summary": resumen}]}
 
 
 def test_tomtom_ajusta_tiempo_con_trafico(client, monkeypatch):
@@ -164,6 +169,7 @@ def test_tomtom_ajusta_tiempo_con_trafico(client, monkeypatch):
     assert ruta["retraso_trafico_min"] == pytest.approx(2.0)
     assert ruta["fuente_tiempo"] == "tomtom"
     assert ruta["distancia"] == pytest.approx(3.0)
+    assert "Tráfico" in ruta["factores_penalizacion"]  # 2 de 10 min es retraso
     assert data["tiempo_estimado"] == pytest.approx(10.0)
     url, params = llamadas[0]
     assert url == "https://api.tomtom.com/routing/1/calculateRoute/10.39,-75.48:10.4,-75.48:10.42,-75.48/json"
@@ -208,3 +214,29 @@ def test_datos_sobreviven_reinicio(client, url_db):
 ])
 def test_normalizar_url(entrada, esperada):
     assert database.normalizar_url(entrada) == esperada
+
+
+@pytest.mark.parametrize("retraso_s, penaliza", [(0, False), (170, False), (180, True)])
+def test_penalizacion_trafico_por_retraso_tomtom(client, monkeypatch, retraso_s, penaliza):
+    # 3 km en 30 min es lento (6 km/h), pero solo cuenta el retraso real: umbral del 10 %.
+    monkeypatch.setenv("TOMTOM_API_KEY", "clave-test")
+    monkeypatch.setattr(optimization.requests, "get", lambda *a, **k: _RespuestaTomTom(viaje_s=1800, retraso_s=retraso_s))
+    _vehiculo(client, "V1", 10)
+    _pedido(client, "P1", 4, 10.42)
+
+    ruta = client.post("/api/optimizar", json={}).json()["rutas"][0]
+
+    assert ("Tráfico" in ruta["factores_penalizacion"]) is penaliza
+
+
+def test_penalizacion_trafico_sin_tomtom_usa_velocidad(client, monkeypatch):
+    # Sin TomTom: 3 km en 3 min (60 km/h) no penaliza; a 10 km/h sí.
+    _vehiculo(client, "V1", 10)
+    _pedido(client, "P1", 4, 10.42)
+    assert "Tráfico" not in client.post("/api/optimizar", json={}).json()["rutas"][0]["factores_penalizacion"]
+
+    G = _grafo_lineal()
+    for _, _, datos in G.edges(data=True):
+        datos["travel_time"] = 360.0
+    monkeypatch.setattr(optimization, "get_osm_graph", lambda: G)
+    assert "Tráfico" in client.post("/api/optimizar", json={}).json()["rutas"][0]["factores_penalizacion"]
