@@ -240,3 +240,28 @@ def test_penalizacion_trafico_sin_tomtom_usa_velocidad(client, monkeypatch):
         datos["travel_time"] = 360.0
     monkeypatch.setattr(optimization, "get_osm_graph", lambda: G)
     assert "Tráfico" in client.post("/api/optimizar", json={}).json()["rutas"][0]["factores_penalizacion"]
+
+
+def test_grafo_de_cartagena_se_carga_sin_red(monkeypatch):
+    def sin_red(*args, **kwargs):
+        raise AssertionError("no debe descargar el grafo de OpenStreetMap")
+
+    monkeypatch.setattr(optimization.ox, "graph_from_place", sin_red)
+    monkeypatch.setattr(optimization, "G_OSM", None)
+
+    G = optimization.get_osm_graph()
+
+    assert len(G) > 10000
+    _, _, datos = next(iter(G.edges(data=True)))
+    assert isinstance(datos["length"], float)
+    assert isinstance(datos["travel_time"], float)
+
+
+def test_serializacion_del_grafo_conserva_el_ruteo():
+    G = _grafo_lineal()
+
+    copia = optimization.grafo_desde_dict(optimization.grafo_a_dict(G))
+
+    assert sorted(copia.nodes(data=True)) == sorted(G.nodes(data=True))
+    assert nx.shortest_path_length(copia, 0, 3, weight="length") == 3000.0
+    assert nx.shortest_path_length(copia, 3, 0, weight="travel_time") == 180.0

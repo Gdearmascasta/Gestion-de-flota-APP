@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from models import Vehiculo, VehiculoBase, Pedido, PedidoBase, OptimizacionResponse, ConfiguracionRuta
-from optimization import optimizar_rutas
+from optimization import get_osm_graph, optimizar_rutas
 from dotenv import load_dotenv
 import database
 from database import PedidoDB, VehiculoDB
@@ -18,6 +18,7 @@ load_dotenv()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     database.configurar()
+    get_osm_graph()  # precarga para que la primera optimización no espere
     yield
 
 

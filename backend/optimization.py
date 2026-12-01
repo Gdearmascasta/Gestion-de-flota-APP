@@ -1,6 +1,9 @@
+import gzip
+import json
 import math
 import os
 from functools import lru_cache
+from pathlib import Path
 
 import requests
 import osmnx as ox
@@ -9,17 +12,46 @@ from fastapi import HTTPException
 from models import Vehiculo, Pedido, RutaVehiculo, OptimizacionResponse, ConfiguracionRuta
 
 G_OSM = None
+LUGAR_OSM = "Cartagena, Colombia"
+# Descargar el grafo desde Overpass tarda varios minutos y cargarlo en GraphML supera
+# los 512 MB de Render; se versiona solo lo que usa el ruteo (regenerar con
+# python scripts/generar_grafo.py).
+RUTA_GRAFO = Path(__file__).resolve().parent / "data" / "cartagena_drive.json.gz"
+
+
+def descargar_grafo():
+    G = ox.graph_from_place(LUGAR_OSM, network_type="drive")
+    G = ox.add_edge_speeds(G)
+    return ox.add_edge_travel_times(G)
+
+
+def grafo_a_dict(G):
+    return {
+        "crs": str(G.graph["crs"]),
+        "nodos": [[n, d["x"], d["y"]] for n, d in G.nodes(data=True)],
+        "aristas": [[u, v, k, d["length"], d["travel_time"]] for u, v, k, d in G.edges(keys=True, data=True)],
+    }
+
+
+def grafo_desde_dict(datos):
+    G = nx.MultiDiGraph(crs=datos["crs"])
+    G.add_nodes_from((n, {"x": x, "y": y}) for n, x, y in datos["nodos"])
+    G.add_edges_from((u, v, k, {"length": largo, "travel_time": tiempo}) for u, v, k, largo, tiempo in datos["aristas"])
+    return G
+
 
 def get_osm_graph():
     global G_OSM
     if G_OSM is None:
-        print("Cargando grafo de OSM para Cartagena, Colombia...")
-        G_OSM = ox.graph_from_place("Cartagena, Colombia", network_type="drive")
-        G_OSM = ox.add_edge_speeds(G_OSM)
-        G_OSM = ox.add_edge_travel_times(G_OSM)
+        if RUTA_GRAFO.exists():
+            print(f"Cargando grafo de OSM desde {RUTA_GRAFO.name}...")
+            with gzip.open(RUTA_GRAFO, "rt", encoding="utf-8") as f:
+                G_OSM = grafo_desde_dict(json.load(f))
+        else:
+            print(f"Descargando grafo de OSM para {LUGAR_OSM} (puede tardar varios minutos)...")
+            G_OSM = descargar_grafo()
     return G_OSM
 
-@lru_cache(maxsize=1024)
 def obtener_barrio_nominatim(lat, lon):
     try:
         url = f"https://nominatim.openstreetmap.org/reverse?lat={lat}&lon={lon}&format=json"
