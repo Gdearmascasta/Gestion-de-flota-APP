@@ -1,12 +1,27 @@
-from fastapi import FastAPI, HTTPException
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 from models import Vehiculo, VehiculoBase, Pedido, PedidoBase, OptimizacionResponse, ConfiguracionRuta
 from optimization import optimizar_rutas
 from dotenv import load_dotenv
+import database
+from database import PedidoDB, VehiculoDB
 
 load_dotenv()
 
-app = FastAPI(title="Logistics Optimization API")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    database.configurar()
+    yield
+
+
+app = FastAPI(title="Logistics Optimization API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -16,76 +31,87 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# In-memory storage
-db_vehiculos = {}
-db_pedidos = {}
+SesionDB = Annotated[Session, Depends(database.get_session)]
+
+
+def _listar(sesion, tabla, esquema):
+    filas = sesion.scalars(select(tabla).order_by(tabla.creado, tabla.id))
+    return [esquema.model_validate(f, from_attributes=True) for f in filas]
+
+
+def _crear(sesion, tabla, esquema, datos, msg_duplicado):
+    if sesion.get(tabla, datos.id) is not None:
+        raise HTTPException(status_code=400, detail=msg_duplicado)
+    sesion.add(tabla(**datos.model_dump()))
+    try:
+        sesion.commit()
+    except IntegrityError:
+        sesion.rollback()
+        raise HTTPException(status_code=400, detail=msg_duplicado)
+    return esquema(**datos.model_dump())
+
+
+def _actualizar(sesion, tabla, esquema, id_, datos, msg_no_encontrado):
+    fila = sesion.get(tabla, id_)
+    if fila is None:
+        raise HTTPException(status_code=404, detail=msg_no_encontrado)
+    for campo, valor in datos.model_dump(exclude={"id"}).items():
+        setattr(fila, campo, valor)
+    sesion.commit()
+    return esquema.model_validate(fila, from_attributes=True)
+
+
+def _eliminar(sesion, tabla, id_, msg_no_encontrado):
+    fila = sesion.get(tabla, id_)
+    if fila is None:
+        raise HTTPException(status_code=404, detail=msg_no_encontrado)
+    sesion.delete(fila)
+    sesion.commit()
+    return {"status": "ok"}
+
 
 @app.get("/api/vehiculos", response_model=list[Vehiculo])
-def get_vehiculos():
-    return list(db_vehiculos.values())
+def get_vehiculos(sesion: SesionDB):
+    return _listar(sesion, VehiculoDB, Vehiculo)
 
 @app.post("/api/vehiculos", response_model=Vehiculo)
-def create_vehiculo(vehiculo: VehiculoBase):
-    vid = vehiculo.id
-    if vid in db_vehiculos:
-        raise HTTPException(status_code=400, detail=f"El vehículo con ID {vid} ya existe")
-    nuevo = Vehiculo(**vehiculo.model_dump())
-    db_vehiculos[vid] = nuevo
-    return nuevo
+def create_vehiculo(vehiculo: VehiculoBase, sesion: SesionDB):
+    return _crear(sesion, VehiculoDB, Vehiculo, vehiculo, f"El vehículo con ID {vehiculo.id} ya existe")
 
 @app.put("/api/vehiculos/{vid}", response_model=Vehiculo)
-def update_vehiculo(vid: str, vehiculo: VehiculoBase):
-    if vid not in db_vehiculos:
-        raise HTTPException(status_code=404, detail="Vehículo no encontrado")
-    actualizado = Vehiculo(**{**vehiculo.model_dump(), "id": vid})
-    db_vehiculos[vid] = actualizado
-    return actualizado
+def update_vehiculo(vid: str, vehiculo: VehiculoBase, sesion: SesionDB):
+    return _actualizar(sesion, VehiculoDB, Vehiculo, vid, vehiculo, "Vehículo no encontrado")
 
 @app.delete("/api/vehiculos/{vid}")
-def delete_vehiculo(vid: str):
-    if vid in db_vehiculos:
-        del db_vehiculos[vid]
-        return {"status": "ok"}
-    raise HTTPException(status_code=404, detail="Vehículo no encontrado")
+def delete_vehiculo(vid: str, sesion: SesionDB):
+    return _eliminar(sesion, VehiculoDB, vid, "Vehículo no encontrado")
 
 @app.get("/api/pedidos", response_model=list[Pedido])
-def get_pedidos():
-    return list(db_pedidos.values())
+def get_pedidos(sesion: SesionDB):
+    return _listar(sesion, PedidoDB, Pedido)
 
 @app.post("/api/pedidos", response_model=Pedido)
-def create_pedido(pedido: PedidoBase):
-    pid = pedido.id
-    if pid in db_pedidos:
-        raise HTTPException(status_code=400, detail=f"El pedido con ID {pid} ya existe")
-    nuevo = Pedido(**pedido.model_dump())
-    db_pedidos[pid] = nuevo
-    return nuevo
+def create_pedido(pedido: PedidoBase, sesion: SesionDB):
+    return _crear(sesion, PedidoDB, Pedido, pedido, f"El pedido con ID {pedido.id} ya existe")
 
 @app.put("/api/pedidos/{pid}", response_model=Pedido)
-def update_pedido(pid: str, pedido: PedidoBase):
-    if pid not in db_pedidos:
-        raise HTTPException(status_code=404, detail="Pedido no encontrado")
-    actualizado = Pedido(**{**pedido.model_dump(), "id": pid})
-    db_pedidos[pid] = actualizado
-    return actualizado
+def update_pedido(pid: str, pedido: PedidoBase, sesion: SesionDB):
+    return _actualizar(sesion, PedidoDB, Pedido, pid, pedido, "Pedido no encontrado")
 
 @app.delete("/api/pedidos/{pid}")
-def delete_pedido(pid: str):
-    if pid in db_pedidos:
-        del db_pedidos[pid]
-        return {"status": "ok"}
-    raise HTTPException(status_code=404, detail="Pedido no encontrado")
+def delete_pedido(pid: str, sesion: SesionDB):
+    return _eliminar(sesion, PedidoDB, pid, "Pedido no encontrado")
 
 @app.post("/api/optimizar", response_model=OptimizacionResponse)
-def optimizar(config: ConfiguracionRuta = ConfiguracionRuta()):
-    vehiculos = list(db_vehiculos.values())
-    pedidos = list(db_pedidos.values())
-    
+def optimizar(sesion: SesionDB, config: ConfiguracionRuta = ConfiguracionRuta()):
+    vehiculos = _listar(sesion, VehiculoDB, Vehiculo)
+    pedidos = _listar(sesion, PedidoDB, Pedido)
+
     if not vehiculos:
         raise HTTPException(status_code=400, detail="No hay vehículos disponibles para asignar")
     if not pedidos:
         raise HTTPException(status_code=400, detail="No hay pedidos para optimizar")
-        
+
     resultado = optimizar_rutas(vehiculos, pedidos, config)
     return resultado
 

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import database  # noqa: E402
 import main  # noqa: E402
 import optimization  # noqa: E402
 
@@ -25,9 +26,13 @@ def _grafo_lineal():
 
 
 @pytest.fixture
-def client(monkeypatch):
-    main.db_vehiculos.clear()
-    main.db_pedidos.clear()
+def url_db(tmp_path):
+    return f"sqlite:///{tmp_path / 'flota.db'}"
+
+
+@pytest.fixture
+def client(monkeypatch, url_db):
+    database.configurar(url_db)
     monkeypatch.delenv("TOMTOM_API_KEY", raising=False)
     monkeypatch.setattr(optimization, "get_osm_graph", _grafo_lineal)
     monkeypatch.setattr(optimization, "obtener_barrio_nominatim", lambda lat, lon: f"Barrio {lat}")
@@ -180,3 +185,26 @@ def test_tomtom_caido_usa_tiempos_osm(client, monkeypatch):
     assert ruta["tiempo_ruta"] == pytest.approx(1.0)
     assert ruta["fuente_tiempo"] == "osm"
     assert ruta["retraso_trafico_min"] == 0.0
+
+
+def test_datos_sobreviven_reinicio(client, url_db):
+    _vehiculo(client, "V2", 5)
+    _vehiculo(client, "V1", 8)
+    _pedido(client, "P1", 3, 10.40)
+    client.put("/api/vehiculos/V2", json={"id": "V2", "capacidad": 6, "latitud": 10.39, "longitud": -75.48})
+
+    database.configurar(url_db)  # simula un reinicio del servidor
+
+    vehiculos = client.get("/api/vehiculos").json()
+    assert [(v["id"], v["capacidad"]) for v in vehiculos] == [("V2", 6), ("V1", 8)]
+    assert client.get("/api/pedidos").json() == [{"id": "P1", "demanda": 3, "latitud": 10.40, "longitud": -75.48}]
+
+
+@pytest.mark.parametrize("entrada, esperada", [
+    ("postgres://u:p@host/db?sslmode=require", "postgresql+psycopg://u:p@host/db?sslmode=require"),
+    ("postgresql://u:p@host:5432/db", "postgresql+psycopg://u:p@host:5432/db"),
+    ("postgresql+psycopg://u:p@host/db", "postgresql+psycopg://u:p@host/db"),
+    ("sqlite:///./flota.db", "sqlite:///./flota.db"),
+])
+def test_normalizar_url(entrada, esperada):
+    assert database.normalizar_url(entrada) == esperada

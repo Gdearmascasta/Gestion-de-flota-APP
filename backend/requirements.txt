@@ -6,3 +6,5 @@ python-dotenv==1.0.0
 osmnx
 networkx
 scikit-learn
+sqlalchemy==2.0.36
+psycopg[binary]==3.2.3

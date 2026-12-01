@@ -21,3 +21,6 @@ backend/cache/
 
 # Herramientas locales de agentes
 .atl/
+
+# Base de datos local de desarrollo
+*.db
