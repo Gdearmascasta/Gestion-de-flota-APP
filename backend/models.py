@@ -36,6 +36,8 @@ class RutaVehiculo(BaseModel):
     combustible_consumido: float
     eficiencia: float
     factores_penalizacion: List[str] = []
+    retraso_trafico_min: float = 0.0
+    fuente_tiempo: str = "osm" # "osm" o "tomtom" (tráfico en vivo)
 
 class OptimizacionResponse(BaseModel):
     rutas: List[RutaVehiculo]

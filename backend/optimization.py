@@ -34,51 +34,53 @@ def obtener_barrio_nominatim(lat, lon):
         pass
     return "Desconocido"
 
+TOMTOM_ROUTING_URL = "https://api.tomtom.com/routing/1/calculateRoute/{}/json"
+TOMTOM_MAX_PUNTOS = 152  # origen + destino + 150 paradas intermedias
+
+
+def tiempo_con_trafico_tomtom(coordenadas):
+    """Minutos de viaje y de retraso con el tráfico actual, o None si TomTom no está disponible."""
+    clave = os.environ.get("TOMTOM_API_KEY")
+    if not clave or not 2 <= len(coordenadas) <= TOMTOM_MAX_PUNTOS:
+        return None
+    ubicaciones = ":".join(f"{lat},{lon}" for lat, lon in coordenadas)
+    params = {"key": clave, "traffic": "true", "travelMode": "car", "routeType": "fastest"}
+    try:
+        r = requests.get(TOMTOM_ROUTING_URL.format(ubicaciones), params=params, timeout=5)
+        if r.status_code != 200:
+            print(f"TomTom respondió {r.status_code}; se usan los tiempos de OSM")
+            return None
+        resumen = r.json()["routes"][0]["summary"]
+        return resumen["travelTimeInSeconds"] / 60.0, resumen.get("trafficDelayInSeconds", 0) / 60.0
+    except (requests.RequestException, ValueError, KeyError, IndexError) as e:
+        print(f"Error consultando TomTom: {e.__class__.__name__}; se usan los tiempos de OSM")
+        return None
+
+
 def optimizar_rutas(vehiculos: list[Vehiculo], pedidos: list[Pedido], config: ConfiguracionRuta) -> OptimizacionResponse:
-    ors_api_key = os.environ.get("ORS_API_KEY")
-    if not ors_api_key or ors_api_key == "YOUR_OPENROUTESERVICE_API_KEY_HERE":
-        print("Advertencia: Falta la API Key de OpenRouteService. Se usarán distancias euclidianas para la asignación.")
+    G = get_osm_graph()
 
-    # Construir lista de todos los puntos
+    # Construir lista de todos los puntos y su nodo más cercano en la red vial
     puntos = [(v.latitud, v.longitud) for v in vehiculos] + [(p.latitud, p.longitud) for p in pedidos]
-    coords_list = [[lon, lat] for lat, lon in puntos] # ORS usa [lon, lat]
-    
-    # Obtener matriz de distancias usando ORS
-    distancias_matrix = None
-    headers = {
-        'Authorization': ors_api_key,
-        'Content-Type': 'application/json'
-    }
-    
-    if ors_api_key and ors_api_key != "YOUR_OPENROUTESERVICE_API_KEY_HERE":
-        try:
-            url_matrix = "https://api.openrouteservice.org/v2/matrix/driving-car"
-            payload = {
-                "locations": coords_list,
-                "metrics": ["distance"]
-            }
-            r = requests.post(url_matrix, json=payload, headers=headers, timeout=10)
-            if r.status_code == 200:
-                data = r.json()
-                distancias_matrix = data.get('distances')
-            else:
-                print(f"Error en ORS Matrix API: {r.text}, usando distancias euclidianas")
-        except Exception as e:
-            print(f"Error interno consultando ORS Matrix: {str(e)}, usando distancias euclidianas")
+    nodos_puntos = list(ox.distance.nearest_nodes(G, [lon for _, lon in puntos], [lat for lat, _ in puntos]))
 
-    # Función auxiliar para distancia
+    # Matriz de distancias por calle (metros) sobre el grafo de OpenStreetMap
+    distancias_calle = []
+    for nodo in nodos_puntos:
+        largos = nx.single_source_dijkstra_path_length(G, nodo, weight="length")
+        distancias_calle.append([largos.get(destino) for destino in nodos_puntos])
+
+    # Función auxiliar para distancia; sin camino en el grafo se usa la distancia euclidiana
     def get_dist(idx1, idx2):
-        dist = 0.0
-        if distancias_matrix and distancias_matrix[idx1][idx2] is not None:
-            dist = distancias_matrix[idx1][idx2]
-        
+        dist = distancias_calle[idx1][idx2] or 0.0
+
         if dist == 0.0 and idx1 != idx2:
             lat1, lon1 = puntos[idx1]
             lat2, lon2 = puntos[idx2]
             dx = lat1 - lat2
             dy = (lon1 - lon2) * math.cos(math.radians((lat1 + lat2) / 2))
             dist = math.sqrt(dx*dx + dy*dy) * 111000.0 # meters
-            
+
         return dist
 
     rutas = []
@@ -139,16 +141,10 @@ def optimizar_rutas(vehiculos: list[Vehiculo], pedidos: list[Pedido], config: Co
                 
         if pedidos_ruta:
             # Generar geometría usando OSMnx
-            G = get_osm_graph()
             ruta_coordenadas = []
             dist_ruta = 0.0
             tiempo_ruta = 0.0
-            
-            nodes = []
-            for idx in ruta_puntos_indices:
-                lat, lon = puntos[idx]
-                node = ox.distance.nearest_nodes(G, lon, lat)
-                nodes.append(node)
+            nodes = [nodos_puntos[idx] for idx in ruta_puntos_indices]
                 
             full_route = []
             for i in range(len(nodes)-1):
@@ -172,6 +168,13 @@ def optimizar_rutas(vehiculos: list[Vehiculo], pedidos: list[Pedido], config: Co
                 ruta_coordenadas = [[puntos[idx][0], puntos[idx][1]] for idx in ruta_puntos_indices]
                 dist_ruta = sum(get_dist(ruta_puntos_indices[i], ruta_puntos_indices[i+1]) for i in range(len(ruta_puntos_indices)-1)) / 1000.0
                 tiempo_ruta = (dist_ruta / 40.0) * 60.0
+
+            fuente_tiempo = "osm"
+            retraso_trafico = 0.0
+            trafico = tiempo_con_trafico_tomtom([puntos[idx] for idx in ruta_puntos_indices])
+            if trafico:
+                tiempo_ruta, retraso_trafico = trafico
+                fuente_tiempo = "tomtom"
 
             barrios_unicos = []
             for b in barrios_ruta:
@@ -208,7 +211,9 @@ def optimizar_rutas(vehiculos: list[Vehiculo], pedidos: list[Pedido], config: Co
                 barrios=barrios_unicos,
                 combustible_consumido=consumo,
                 eficiencia=eficiencia,
-                factores_penalizacion=factores_aplicados
+                factores_penalizacion=factores_aplicados,
+                retraso_trafico_min=retraso_trafico,
+                fuente_tiempo=fuente_tiempo
             ))
             distancia_total += dist_ruta
             tiempo_total += tiempo_ruta

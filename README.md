@@ -1,12 +1,13 @@
 # Gestión de Flotas y Optimización de Rutas
 
-Aplicación full-stack para gestionar vehículos y pedidos logísticos, con cálculo automático y optimización de rutas de entrega usando el algoritmo de Vecino Más Cercano (Nearest Neighbor).
+Aplicación full-stack para gestionar vehículos y pedidos logísticos, con cálculo automático y optimización de rutas de entrega usando el algoritmo de Vecino Más Cercano (Nearest Neighbor) sobre la red vial de Cartagena de OpenStreetMap.
 
 ## Características
 
 - **Gestión de Flota:** Crea, edita y elimina vehículos con capacidades específicas.
 - **Gestión de Pedidos:** Registra ubicaciones de entrega y su demanda.
-- **Optimización de Rutas:** Algoritmo heurístico que asigna pedidos a vehículos respetando la capacidad y minimizando la distancia.
+- **Optimización de Rutas:** Algoritmo heurístico que asigna pedidos a vehículos respetando la capacidad y minimizando la distancia por calle (OpenStreetMap vía OSMnx, sin servicios externos).
+- **Tráfico en vivo (opcional):** Con una clave de TomTom, los tiempos de cada ruta se recalculan con el tráfico actual y el mapa muestra capas de tráfico e incidentes que se refrescan cada 2 minutos.
 - **Visualización en Mapa:** Integración con Leaflet para ver ubicaciones y rutas trazadas.
 
 ## Estructura del Proyecto
@@ -26,7 +27,7 @@ Aplicación full-stack para gestionar vehículos y pedidos logísticos, con cál
 1. Abre una terminal en la carpeta `backend/`.
 2. Opcional: crea un entorno virtual (`python -m venv venv` y actívalo).
 3. Instala dependencias: `pip install -r requirements.txt`.
-4. Copia `.env.example` a `.env` y pon tu `ORS_API_KEY` de OpenRouteService (opcional: sin clave se usan distancias euclidianas para la asignación).
+4. Opcional: copia `.env.example` a `.env` y pon tu `TOMTOM_API_KEY` para calcular los tiempos con tráfico en vivo. Sin clave, los tiempos salen del grafo de OpenStreetMap.
 5. Ejecuta el servidor: `python main.py` o `uvicorn main:app --reload`.
 6. La API estará disponible en `http://localhost:8000`. Puedes ver la documentación en `/docs`.
 
@@ -48,7 +49,7 @@ python -m pytest tests
 
 ## Despliegue
 
-- **Backend (Render):** define la variable de entorno `ORS_API_KEY` en el panel del servicio. El archivo `.env` no se sube al repositorio.
-- **Frontend (Vercel):** define `VITE_API_URL` con la URL pública del backend terminada en `/api` (ver `frontend/.env.example`). Sin ella, el frontend no puede contactar con la API.
+- **Backend (Render):** opcionalmente define `TOMTOM_API_KEY` en el panel del servicio. El archivo `.env` no se sube al repositorio.
+- **Frontend (Vercel):** define `VITE_API_URL` con la URL pública del backend terminada en `/api` (ver `frontend/.env.example`). Sin ella, el frontend no puede contactar con la API. Opcionalmente define `VITE_TOMTOM_KEY` para la capa de tráfico; esa clave queda visible en el navegador, así que restríngela a tu dominio en el panel de TomTom.
 
 

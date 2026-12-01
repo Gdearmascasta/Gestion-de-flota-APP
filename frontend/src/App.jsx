@@ -267,7 +267,10 @@ function App() {
                     </div>
                     <div className="stat-box" style={{background: 'var(--primary)', color: 'white'}}>
                       <div className="stat-value">{rutas.tiempo_estimado.toFixed(0)} min</div>
-                      <div className="stat-label">Tiempo Total en Tránsito</div>
+                      <div className="stat-label">
+                        Tiempo Total en Tránsito
+                        {rutas.rutas.some(r => r.fuente_tiempo === 'tomtom') ? ' (tráfico en vivo)' : ''}
+                      </div>
                     </div>
                     <div className="stat-box" style={{background: 'var(--primary)', color: 'white'}}>
                       <div className="stat-value">{rutas.tiempo_promedio_vehiculo.toFixed(0)} min</div>
@@ -335,7 +338,14 @@ function App() {
                           <td><strong>{r.vehiculo_id}</strong></td>
                           <td>{r.carga_total}</td>
                           <td>{r.distancia.toFixed(2)} km</td>
-                          <td>{r.tiempo_ruta.toFixed(0)} min</td>
+                          <td>
+                            {r.tiempo_ruta.toFixed(0)} min
+                            {r.fuente_tiempo === 'tomtom' && (
+                              <div style={{fontSize: '0.75rem', color: r.retraso_trafico_min >= 1 ? '#b45309' : '#047857'}}>
+                                {r.retraso_trafico_min >= 1 ? `+${r.retraso_trafico_min.toFixed(0)} min por tráfico` : 'Tráfico fluido'}
+                              </div>
+                            )}
+                          </td>
                           <td>{r.combustible_consumido.toFixed(2)}</td>
                           <td>{r.eficiencia.toFixed(2)}</td>
                           <td>

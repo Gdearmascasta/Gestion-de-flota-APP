@@ -3,6 +3,7 @@ from pathlib import Path
 
 import networkx as nx
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -27,7 +28,7 @@ def _grafo_lineal():
 def client(monkeypatch):
     main.db_vehiculos.clear()
     main.db_pedidos.clear()
-    monkeypatch.delenv("ORS_API_KEY", raising=False)
+    monkeypatch.delenv("TOMTOM_API_KEY", raising=False)
     monkeypatch.setattr(optimization, "get_osm_graph", _grafo_lineal)
     monkeypatch.setattr(optimization, "obtener_barrio_nominatim", lambda lat, lon: f"Barrio {lat}")
     return TestClient(main.app)
@@ -109,3 +110,73 @@ def test_optimizar_capacidad_insuficiente(client):
 
     assert r.status_code == 400
     assert "capacidad suficiente" in r.json()["detail"]
+
+
+def test_asignacion_usa_distancia_por_calle(client, monkeypatch):
+    # A está más cerca en línea recta, pero por calle B queda a 500 m y A a 5,5 km.
+    G = nx.MultiDiGraph(crs="epsg:4326")
+    G.add_node(0, y=10.390, x=-75.48)
+    G.add_node(1, y=10.395, x=-75.48)
+    G.add_node(2, y=10.400, x=-75.48)
+    for u, v, largo in ((0, 2, 500.0), (2, 1, 5000.0), (0, 1, 6000.0)):
+        G.add_edge(u, v, length=largo, travel_time=largo / 10)
+        G.add_edge(v, u, length=largo, travel_time=largo / 10)
+    monkeypatch.setattr(optimization, "get_osm_graph", lambda: G)
+    _vehiculo(client, "V1", 10, lat=10.390)
+    _pedido(client, "A", 1, 10.395)
+    _pedido(client, "B", 1, 10.400)
+
+    ruta = client.post("/api/optimizar", json={}).json()["rutas"][0]
+
+    assert ruta["pedidos"] == ["B (1u)", "A (1u)"]
+    assert ruta["distancia"] == pytest.approx(5.5)
+
+
+class _RespuestaTomTom:
+    status_code = 200
+
+    def json(self):
+        return {"routes": [{"summary": {"lengthInMeters": 3100, "travelTimeInSeconds": 600, "trafficDelayInSeconds": 120}}]}
+
+
+def test_tomtom_ajusta_tiempo_con_trafico(client, monkeypatch):
+    llamadas = []
+
+    def falso_get(url, params=None, timeout=None, **kwargs):
+        llamadas.append((url, params))
+        return _RespuestaTomTom()
+
+    monkeypatch.setenv("TOMTOM_API_KEY", "clave-test")
+    monkeypatch.setattr(optimization.requests, "get", falso_get)
+    _vehiculo(client, "V1", 10)
+    _pedido(client, "P1", 4, 10.40)
+    _pedido(client, "P2", 4, 10.42)
+
+    data = client.post("/api/optimizar", json={}).json()
+
+    ruta = data["rutas"][0]
+    assert ruta["tiempo_ruta"] == pytest.approx(10.0)
+    assert ruta["retraso_trafico_min"] == pytest.approx(2.0)
+    assert ruta["fuente_tiempo"] == "tomtom"
+    assert ruta["distancia"] == pytest.approx(3.0)
+    assert data["tiempo_estimado"] == pytest.approx(10.0)
+    url, params = llamadas[0]
+    assert url == "https://api.tomtom.com/routing/1/calculateRoute/10.39,-75.48:10.4,-75.48:10.42,-75.48/json"
+    assert params["key"] == "clave-test"
+    assert params["traffic"] == "true"
+
+
+def test_tomtom_caido_usa_tiempos_osm(client, monkeypatch):
+    def falso_get(*args, **kwargs):
+        raise requests.ConnectionError("sin red")
+
+    monkeypatch.setenv("TOMTOM_API_KEY", "clave-test")
+    monkeypatch.setattr(optimization.requests, "get", falso_get)
+    _vehiculo(client, "V1", 10)
+    _pedido(client, "P1", 4, 10.40)
+
+    ruta = client.post("/api/optimizar", json={}).json()["rutas"][0]
+
+    assert ruta["tiempo_ruta"] == pytest.approx(1.0)
+    assert ruta["fuente_tiempo"] == "osm"
+    assert ruta["retraso_trafico_min"] == 0.0
