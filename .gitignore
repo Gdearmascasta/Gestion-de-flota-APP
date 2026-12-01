@@ -1,0 +1,23 @@
+# Secretos
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+env/
+venv/
+.venv/
+.pytest_cache/
+
+# Caché de OSMnx (descargas de OpenStreetMap)
+backend/cache/
+
+# Editor / SO
+.vscode/
+.idea/
+.DS_Store
+
+# Herramientas locales de agentes
+.atl/

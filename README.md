@@ -26,8 +26,18 @@ Aplicación full-stack para gestionar vehículos y pedidos logísticos, con cál
 1. Abre una terminal en la carpeta `backend/`.
 2. Opcional: crea un entorno virtual (`python -m venv venv` y actívalo).
 3. Instala dependencias: `pip install -r requirements.txt`.
-4. Ejecuta el servidor: `python main.py` o `uvicorn main:app --reload`.
-5. La API estará disponible en `http://localhost:8000`. Puedes ver la documentación en `/docs`.
+4. Copia `.env.example` a `.env` y pon tu `ORS_API_KEY` de OpenRouteService (opcional: sin clave se usan distancias euclidianas para la asignación).
+5. Ejecuta el servidor: `python main.py` o `uvicorn main:app --reload`.
+6. La API estará disponible en `http://localhost:8000`. Puedes ver la documentación en `/docs`.
+
+La primera optimización descarga el grafo vial de Cartagena desde OpenStreetMap y lo guarda en `backend/cache/`, así que tarda más que las siguientes.
+
+#### Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests
+```
 
 ### Frontend
 
@@ -35,5 +45,10 @@ Aplicación full-stack para gestionar vehículos y pedidos logísticos, con cál
 2. Instala dependencias: `npm install`.
 3. Ejecuta en modo desarrollo: `npm run dev`.
 4. Abre `http://localhost:5173` en tu navegador.
+
+## Despliegue
+
+- **Backend (Render):** define la variable de entorno `ORS_API_KEY` en el panel del servicio. El archivo `.env` no se sube al repositorio.
+- **Frontend (Vercel):** define `VITE_API_URL` con la URL pública del backend terminada en `/api` (ver `frontend/.env.example`). Sin ella, el frontend no puede contactar con la API.
 
 
