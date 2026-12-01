@@ -12,6 +12,8 @@ import database  # noqa: E402
 import main  # noqa: E402
 import optimization  # noqa: E402
 
+ORIGINAL_GET_OSM_GRAPH = optimization.get_osm_graph
+
 
 def _grafo_lineal():
     # Cuatro nodos en línea recta sobre Cartagena, 1 km entre cada par.
@@ -265,3 +267,20 @@ def test_serializacion_del_grafo_conserva_el_ruteo():
     assert sorted(copia.nodes(data=True)) == sorted(G.nodes(data=True))
     assert nx.shortest_path_length(copia, 0, 3, weight="length") == 3000.0
     assert nx.shortest_path_length(copia, 3, 0, weight="travel_time") == 180.0
+
+
+def test_punto_junto_a_calle_sin_salida_se_enruta_por_la_red(client, monkeypatch):
+    # El nodo 4 solo tiene entrada (0 -> 4): un vehículo pegado a él no podría salir.
+    G = _grafo_lineal()
+    G.add_node(4, y=10.389, x=-75.48)
+    G.add_edge(0, 4, length=100.0, travel_time=6.0)
+    monkeypatch.setattr(optimization, "cargar_grafo", lambda: G)
+    monkeypatch.setattr(optimization, "G_OSM", None)
+    monkeypatch.setattr(optimization, "get_osm_graph", ORIGINAL_GET_OSM_GRAPH)
+    _vehiculo(client, "V1", 10, lat=10.389)
+    _pedido(client, "P1", 4, 10.42)
+
+    ruta = client.post("/api/optimizar", json={}).json()["rutas"][0]
+
+    assert ruta["coordenadas"] == [[10.39, -75.48], [10.40, -75.48], [10.41, -75.48], [10.42, -75.48]]
+    assert ruta["distancia"] == pytest.approx(3.0)

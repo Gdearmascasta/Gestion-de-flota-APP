@@ -40,16 +40,23 @@ def grafo_desde_dict(datos):
     return G
 
 
+def cargar_grafo():
+    if RUTA_GRAFO.exists():
+        print(f"Cargando grafo de OSM desde {RUTA_GRAFO.name}...")
+        with gzip.open(RUTA_GRAFO, "rt", encoding="utf-8") as f:
+            return grafo_desde_dict(json.load(f))
+    print(f"Descargando grafo de OSM para {LUGAR_OSM} (puede tardar varios minutos)...")
+    return descargar_grafo()
+
+
 def get_osm_graph():
     global G_OSM
     if G_OSM is None:
-        if RUTA_GRAFO.exists():
-            print(f"Cargando grafo de OSM desde {RUTA_GRAFO.name}...")
-            with gzip.open(RUTA_GRAFO, "rt", encoding="utf-8") as f:
-                G_OSM = grafo_desde_dict(json.load(f))
-        else:
-            print(f"Descargando grafo de OSM para {LUGAR_OSM} (puede tardar varios minutos)...")
-            G_OSM = descargar_grafo()
+        G = cargar_grafo()
+        # Calles sin salida o de un solo sentido sin retorno dejan nodos desde los que no hay
+        # camino al resto; los puntos solo se ajustan a la red donde todo es alcanzable.
+        conectada = max(nx.strongly_connected_components(G), key=len)
+        G_OSM = G.subgraph(conectada).copy()
     return G_OSM
 
 def obtener_barrio_nominatim(lat, lon):
